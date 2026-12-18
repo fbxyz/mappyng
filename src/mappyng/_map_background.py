@@ -208,12 +208,12 @@ class BackgroundMixin(MapBase):
         # Extend slightly beyond bbox for clean line coverage.
         pad = step * 0.1
 
-        lon_ticks = np.arange(
+        lon_ticks: np.ndarray = np.arange(
             np.ceil((lon_min - pad) / step) * step,
             lon_max + pad + step,
             step,
         )
-        lat_ticks = np.arange(
+        lat_ticks: np.ndarray = np.arange(
             np.ceil((lat_min - pad) / step) * step,
             lat_max + pad + step,
             step,

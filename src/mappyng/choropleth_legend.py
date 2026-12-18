@@ -334,7 +334,7 @@ def _draw_legend_histogram(
     bar_w = w / n_bars
 
     counts, edges = np.histogram(values, bins=n_bars, range=(hist_min, hist_max))
-    max_count = int(counts.max())
+    max_count = int(np.max(counts))
     if max_count == 0:
         return None
 
