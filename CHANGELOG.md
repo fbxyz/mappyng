@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.1 (2026-12-18)
+
+### Changed
+
+- `Choropleth(zero_class=True)`: the zero swatch of the legend comes before the first class, as one more class from 0 to 0, instead of between the classes and the no-data swatch.
+
 ## 1.3.0 (2026-12-18)
 
 ### Added

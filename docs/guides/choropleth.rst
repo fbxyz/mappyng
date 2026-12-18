@@ -103,10 +103,10 @@ and the zeros are drawn in ``zero_color`` (white by default).
                     legend=Legend("Rate", zero_label="None",
                                   nodata_label="No data")))
 
-* The legend shows the zeros by a swatch of their own, between the classes and
-  the no-data swatch, set apart like the latter, horizontal or vertical. Its
-  label is the legend's ``zero_label`` (default ``"0"``). The swatch is drawn
-  only when the data holds zeros.
+* The legend shows the zeros as one more class, from 0 to 0, placed before the
+  first class, horizontal or vertical. Its label, centred on the swatch, is the
+  legend's ``zero_label`` (default ``"0"``). The swatch is drawn only when the
+  data holds zeros.
 * The zero colour comes on top of the ``num_classes`` classes: a ``cmap`` list
   gives the class colours only. Custom breaks in ``method`` cover the non-zero
   values.
@@ -345,7 +345,7 @@ Choropleth-specific fields
      - Label for missing-value swatch.
    * - ``zero_label``
      - ``"0"``
-     - Label of the zero swatch, with ``zero_class``.
+     - Label of the zero class, before the first class, with ``zero_class``.
    * - ``nodata_gap``
      - 10
      - Gap between last class swatch and N/A swatch (SVG px).
