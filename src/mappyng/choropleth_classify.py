@@ -216,6 +216,9 @@ class ClassificationReport:
         Human-readable automatic corrections (snapped class count, merged
         classes, palette reduced to fewer colours...) with their reason.
         Empty when nothing was adjusted.
+    n_zero : int
+        With ``zero_class``, features equal to 0, drawn in their own colour
+        outside the classes (counted neither in *counts* nor in *n_valid*).
     """
 
     column: str
@@ -229,6 +232,7 @@ class ClassificationReport:
     cmap: Any = None
     colors: list[str] = field(default_factory=list)
     adjustments: list[str] = field(default_factory=list)
+    n_zero: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -251,6 +255,8 @@ class ClassificationReport:
             f"  {self.n_valid} features classified, "
             f"{self.n_excluded} excluded (no value)",
         ]
+        if self.n_zero:
+            lines.append(f"  {self.n_zero} zero values in their own class")
         for i, c in enumerate(self.counts):
             lines.append(f"  [{self.bins[i]:g} ; {self.bins[i + 1]:g}] : {c}")
         lines += [f"  adjustment: {a}" for a in self.adjustments]

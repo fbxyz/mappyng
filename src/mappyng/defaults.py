@@ -325,6 +325,8 @@ LEGEND_SWATCH_SHAPE = "rect"
 LEGEND_SWATCH_ROUNDED_RATIO = 0.25
 """Default corner radius of "rounded" swatches, as a share of the shorter side."""
 LEGEND_NODATA_LABEL = "N/A"
+LEGEND_ZERO_LABEL = "0"
+"""Label of the zero swatch of a choropleth with ``zero_class``."""
 LEGEND_BELOW_MAP_GAP = 20
 LEGEND_STACK_GAP = 14
 """Vertical gap (SVG px) between two legends stacked automatically."""
@@ -449,6 +451,8 @@ CHOROPLETH_HIST_BAR_STROKE_WIDTH = 0.2
 CHOROPLETH_DEFAULT_CMAP = "YlOrRd"
 CHOROPLETH_DEFAULT_METHOD = "EqualInterval"
 CHOROPLETH_DEFAULT_NUM_CLASSES = 5
+CHOROPLETH_ZERO_COLOR = "#ffffff"
+"""Fill of the zero values of a choropleth with ``zero_class``."""
 CHOROPLETH_MIN_CLASSES = 4
 CHOROPLETH_MAX_CLASSES = 7
 

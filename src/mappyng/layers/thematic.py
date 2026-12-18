@@ -117,6 +117,17 @@ class Choropleth(Layer):
         ``"check"`` reveals them thick in magenta and warns, a dict or a
         :class:`~mappyng.BorderContrast` sets thresholds and colours.
         Default off. See :mod:`mappyng.border_contrast`.
+    zero_class : bool, optional
+        Set the values equal to 0 apart (default False): they are left out
+        of the classification, whose bounds (custom breaks included) cover
+        the non-zero values only, and are drawn in *zero_color* on every
+        viewport. The legend shows them by a swatch of their own, between
+        the classes and the no-data swatch, labelled by its ``zero_label``
+        (default ``"0"``); the histogram leaves them out. The areas keep
+        the usual attributes, with the CSS class ``choropleth-zero``. Only
+        an exact 0 counts.
+    zero_color : str, optional
+        Fill of the zero values with *zero_class* (default ``"#ffffff"``).
     on_zoom : bool, optional
         Draw on the zoom viewport (default True).
     on_cartouches : bool, optional
@@ -129,6 +140,8 @@ class Choropleth(Layer):
     Examples
     --------
     >>> m.add(Choropleth(gdf, column="density", method="FisherJenks"))
+    >>> m.add(Choropleth(gdf, column="rate", method="Quantiles",
+    ...                  zero_class=True, legend=Legend("Rate", zero_label="None")))
     """
 
     #: :class:`~mappyng.choropleth_classify.ClassificationReport` of the last
@@ -161,6 +174,8 @@ class Choropleth(Layer):
         detail: Any = _UNSET,
         detail_join: Any = _UNSET,
         border_contrast: Any = _UNSET,
+        zero_class: Any = _UNSET,
+        zero_color: Any = _UNSET,
         on_zoom: Any = _UNSET,
         on_cartouches: Any = _UNSET,
         z_index: int = 0,
@@ -169,6 +184,7 @@ class Choropleth(Layer):
         super().__init__(
             gdf, z_index=z_index, visible=visible,
             **collect_set(
+                zero_class=zero_class, zero_color=zero_color,
                 column=column, cmap=cmap, reverse=reverse, method=method,
                 num_classes=num_classes, stroke=stroke,
                 stroke_width=stroke_width, legend=legend,
@@ -287,14 +303,18 @@ class Choropleth(Layer):
             detail=cfg.pop("detail", None),
             detail_join=cfg.pop("detail_join", None),
             border_contrast=cfg.pop("border_contrast", None),
+            zero_class=cfg.pop("zero_class", False),
+            zero_color=cfg.pop("zero_color", D.CHOROPLETH_ZERO_COLOR),
         )
         self.report = ctx.map._state.classification_reports.get(layer_id)
         tip_gdf = self.gdf
         if self.params.get("dissolve") and self.report is not None:
             bins = self.report.bins
-            tip_gdf = _class_tooltip_frame(column, [
-                f"{bins[i]:g} \u2013 {bins[i + 1]:g}"
-                for i in range(len(bins) - 1)])
+            labels = [f"{bins[i]:g} \u2013 {bins[i + 1]:g}"
+                      for i in range(len(bins) - 1)]
+            if self.report.n_zero:
+                labels.append("0")  # the zero class comes after the others
+            tip_gdf = _class_tooltip_frame(column, labels)
         ctx.map._state.interactive_layers.append({
             "type": "choropleth",
             "gdf": tip_gdf,

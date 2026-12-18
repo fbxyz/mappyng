@@ -88,6 +88,9 @@ class ChoroplethLegendConfig(BaseLegendConfig):
         Gap between the N/A swatch right edge and its label.
     nodata_label : str or None
         Custom label for missing-value swatch.  Defaults to ``"N/A"``.
+    zero_label : str or None
+        Label of the zero swatch drawn with ``zero_class``. Defaults to
+        ``"0"``.
     nodata_position : str
         Vertical legend only: ``"right"`` (default) puts the N/A swatch in
         a column to the right of the classes, ``"below"`` puts it under the
@@ -132,6 +135,8 @@ class ChoroplethLegendConfig(BaseLegendConfig):
     """Horizontal gap in pixels between the N/A swatch right edge and its label."""
     nodata_label: str | None = None
     """Custom label for the N/A swatch. Defaults to D.LEGEND_NODATA_LABEL ('N/A')."""
+    zero_label: str | None = None
+    """Label of the zero swatch (``zero_class``). Defaults to D.LEGEND_ZERO_LABEL ('0')."""
     nodata_position: str = "right"
     """Vertical legend: 'right' (N/A swatch in its own column) or 'below' (under the classes)."""
     # Vertical-specific overrides (used when orientation == "vertical")
@@ -381,11 +386,14 @@ def _draw_legend(
     main_viewport: SvgViewport,
     map_obj=None,
     values: np.ndarray | None = None,
+    zero_color: str | None = None,
 ) -> tuple[float, float, float, float] | None:
     """Draw a choropleth legend below the main map.
 
     Supports horizontal (classic boundary labels) and vertical
     (swatch + range text) orientations. Returns the legend bounding box.
+    With *zero_color*, a zero swatch is drawn apart from the classes,
+    before the no-data swatch.
     """
     if config.labels is not None and len(config.labels) != len(colors):
         raise ValueError(
@@ -394,9 +402,13 @@ def _draw_legend(
             f"class(es). Give exactly one label per class."
         )
     if config.orientation == "vertical":
-        bbox = _draw_legend_vertical(svg_doc, colors, bins, config, has_nodata, main_viewport, values=values)
+        bbox = _draw_legend_vertical(svg_doc, colors, bins, config, has_nodata,
+                                     main_viewport, values=values,
+                                     zero_color=zero_color)
     else:
-        bbox = _draw_legend_horizontal(svg_doc, colors, bins, config, has_nodata, main_viewport, values=values)
+        bbox = _draw_legend_horizontal(svg_doc, colors, bins, config, has_nodata,
+                                       main_viewport, values=values,
+                                       zero_color=zero_color)
     if map_obj is not None and bbox is not None:
         map_obj.overflow.register(*bbox)
     return bbox
@@ -443,6 +455,29 @@ def _draw_nodata_entry(
     return estimate_text_width(nd_label, font_size)
 
 
+def _draw_zero_entry(
+    legend_g, config: ChoroplethLegendConfig, color: str,
+    x: float, y: float, sw_w: float, sw_h: float, font_size: float,
+    ff: str, fc: str,
+) -> float:
+    """Draw the zero swatch at (x, y) and its label to the right of it.
+
+    Returns the estimated width of the label.
+    """
+    suffix = legend_id_suffix(legend_g, "choropleth-legend")
+    add_legend_swatch(
+        legend_g, x, y, sw_w, sw_h, config, fill=color, stroke=fc,
+        id=f"choropleth-legend{suffix}-zero",
+        css_class="choropleth-legend choropleth-zero",
+    )
+    label = config.zero_label or D.LEGEND_ZERO_LABEL
+    add_legend_text(
+        legend_g, x + sw_w + config.nodata_label_gap,
+        y + sw_h / 2 + font_size * 0.35, label, font_size, ff, fc,
+    )
+    return estimate_text_width(label, font_size)
+
+
 def _draw_class_swatch(legend_g, config, x, y, sw_w, sw_h, color, i, fc):
     """Draw the swatch of class *i*."""
     suffix = legend_id_suffix(legend_g, "choropleth-legend")
@@ -461,6 +496,7 @@ def _draw_legend_horizontal(
     has_nodata: bool,
     main_viewport: SvgViewport,
     values: np.ndarray | None = None,
+    zero_color: str | None = None,
 ):
     """Draw a horizontal choropleth legend (classic boundary labels). Returns (x0,y0,x1,y1)."""
     num = len(colors)
@@ -536,15 +572,20 @@ def _draw_legend_horizontal(
                 add_legend_text(legend_g, lx, label_y, _fmt_bin(config, value),
                                 font_size, ff, fc, anchor=anchor)
 
-    # ---- No-data indicator, swatch à droite, label à droite du swatch ----
+    # ---- Zero and no-data entries, each set apart by nodata_gap, with
+    # their label to the right of the swatch ----
     x1 = legend_x + total_w
+    if zero_color is not None:
+        zero_label_w = _draw_zero_entry(
+            legend_g, config, zero_color, x1 + config.nodata_gap, y_cursor,
+            sw_w, sw_h, font_size, ff, fc)
+        x1 += config.nodata_gap + sw_w + config.nodata_label_gap + zero_label_w
     if has_nodata:
         nd_label_w = _draw_nodata_entry(
             legend_g, svg_doc, config, "hatch-legend-choropleth-horiz",
-            legend_x + total_w + config.nodata_gap, y_cursor,
+            x1 + config.nodata_gap, y_cursor,
             sw_w, sw_h, font_size, ff, fc)
-        x1 = (legend_x + total_w + config.nodata_gap + sw_w
-              + config.nodata_label_gap + nd_label_w)
+        x1 += config.nodata_gap + sw_w + config.nodata_label_gap + nd_label_w
 
     # Rotated labels reach below their baseline and past the last swatch:
     # count their full length, whichever way they turn.
@@ -588,6 +629,7 @@ def _draw_legend_vertical(
     has_nodata: bool,
     main_viewport: SvgViewport,
     values: np.ndarray | None = None,
+    zero_color: str | None = None,
 ):
     """Draw a vertical choropleth legend. Returns (x0,y0,x1,y1).
 
@@ -659,22 +701,35 @@ def _draw_legend_vertical(
     else:
         y_content_bottom = y_cursor + (num - 1) * (sw_h + sw_gap) + sw_h
 
-    # ---- No-data entry: own column to the right, or under the classes ----
+    # ---- Zero and no-data entries, apart from the classes: in their own
+    # column to the right, or under the classes. The zero comes first. ----
+    entries: list = []
+    if zero_color is not None:
+        entries.append(lambda x, y: _draw_zero_entry(
+            legend_g, config, zero_color, x, y, sw_w, sw_h, font_size, ff, fc))
+    if has_nodata:
+        entries.append(lambda x, y: _draw_nodata_entry(
+            legend_g, svg_doc, config, "hatch-legend-choropleth",
+            x, y, sw_w, sw_h, font_size, ff, fc))
     nd_col_w = 0.0
-    if has_nodata and config.nodata_position == "below":
-        nd_y = y_content_bottom + config.nodata_gap
-        nd_label_w = _draw_nodata_entry(
-            legend_g, svg_doc, config, "hatch-legend-choropleth",
-            legend_x, nd_y, sw_w, sw_h, font_size, ff, fc)
-        max_label_w = max(max_label_w,
-                          config.nodata_label_gap - label_gap + nd_label_w)
-        y_content_bottom = nd_y + sw_h
-    elif has_nodata:
+    if entries and config.nodata_position == "below":
+        entry_y = y_content_bottom + config.nodata_gap
+        for draw in entries:
+            entry_label_w = draw(legend_x, entry_y)
+            max_label_w = max(max_label_w,
+                              config.nodata_label_gap - label_gap + entry_label_w)
+            y_content_bottom = entry_y + sw_h
+            entry_y += sw_h + sw_gap
+    elif entries:
         nd_col_x = legend_x + sw_w + label_gap + max_label_w + config.nodata_gap
-        nd_label_w = _draw_nodata_entry(
-            legend_g, svg_doc, config, "hatch-legend-choropleth",
-            nd_col_x, y_cursor, sw_w, sw_h, font_size, ff, fc)
-        nd_col_w = config.nodata_gap + sw_w + config.nodata_label_gap + nd_label_w
+        entry_label_w = 0.0
+        for i, draw in enumerate(entries):
+            entry_label_w = max(entry_label_w,
+                                draw(nd_col_x, y_cursor + i * (sw_h + sw_gap)))
+        nd_col_w = config.nodata_gap + sw_w + config.nodata_label_gap + entry_label_w
+        y_content_bottom = max(
+            y_content_bottom,
+            y_cursor + (len(entries) - 1) * (sw_h + sw_gap) + sw_h)
 
     content_w = sw_w + label_gap + max_label_w + nd_col_w
     title_size = config.title_fontsize or D.LEGEND_TITLE_FONT_SIZE

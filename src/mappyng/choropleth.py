@@ -27,6 +27,7 @@ import warnings
 from typing import Any
 
 import geopandas as gpd
+import pandas as pd
 from shapely.geometry import box
 
 from . import defaults as D
@@ -173,8 +174,13 @@ def _draw_classified_gdf(
     blend_background: str | None = None,
     border_cfg: BorderContrast | None = None,
     border_report: list | None = None,
+    zero_index: int | None = None,
 ) -> None:
     """Render classified polygons as SVG paths with semantic attributes.
+
+    Features of class *zero_index* (the zero values of a ``zero_class``
+    choropleth) get the CSS class ``choropleth-zero`` instead of
+    ``choropleth-<class>``.
 
     With *opacity_column*, each feature's probability (clipped to
     ``[0, 1]``, a missing value counting as 0) is mapped linearly onto ``[min_opacity, max_opacity]``. With
@@ -206,7 +212,8 @@ def _draw_classified_gdf(
             "stroke": stroke,
             "stroke_width": stroke_width,
             "id": f"choro-{layer_id}-{idx}",
-            "class": f"choropleth choropleth-{cls}",
+            "class": ("choropleth choropleth-zero" if cls == zero_index
+                      else f"choropleth choropleth-{cls}"),
             "data_value": str(value),
         }
 
@@ -306,6 +313,8 @@ def add_choropleth(
     detail: Any = None,
     detail_join: Any = None,
     border_contrast: Any = None,
+    zero_class: bool = False,
+    zero_color: str = D.CHOROPLETH_ZERO_COLOR,
 ) -> int:
     """Add a choropleth layer to a Map.
 
@@ -395,6 +404,16 @@ def add_choropleth(
         count and examples. A dict or a :class:`~mappyng.BorderContrast` sets
         the thresholds and colours. Default ``None`` (off). See
         :mod:`mappyng.border_contrast`.
+    zero_class : bool
+        Set the values equal to 0 apart: they are left out of the
+        classification (the bounds, custom breaks included, cover the
+        non-zero values only, and the histogram leaves them out), drawn in
+        *zero_color* on every viewport, and shown in the legend by a swatch
+        of their own, between the classes and the no-data swatch, labelled
+        by the legend's ``zero_label``. Only an exact 0 counts. Default
+        False.
+    zero_color : str
+        Fill of the zero values with *zero_class* (default white).
 
     Notes
     -----
@@ -439,6 +458,20 @@ def add_choropleth(
         legend_cfg = make_legend_config(
             ChoroplethLegendConfig, legend_params, "Choropleth legend")
     legend_cfg.resolve_defaults(style, font_scale=getattr(map_obj, "font_scale", 1.0))
+
+    # zero_class: the zeros stay out of the classification and are added
+    # back afterwards as one more class, drawn in zero_color.
+    zeros = gdf.iloc[:0]
+    if zero_class:
+        is_zero = gdf[column] == 0
+        zeros = gdf[is_zero]
+        gdf = gdf[~is_zero]
+        if not zeros.empty and gdf[column].notna().sum() == 0:
+            raise ValueError(
+                f"Choropleth: column {column!r} holds only zeros and missing "
+                f"values, so with zero_class=True there is nothing left to "
+                f"classify. Draw it without zero_class, or check the data."
+            )
 
     if method == "PrettyBreaks":
         # PrettyBreaks does not guarantee the requested k: classify first, then
@@ -494,12 +527,26 @@ def add_choropleth(
     if isinstance(cmap, list) and k_real != len(cmap):
         adjustments.append(
             f"custom colour list cut from {len(cmap)} to its first {k_real} colours")
-    map_obj._state.classification_reports[layer_id] = build_report(
+    report = build_report(
         column, method, num_classes, k, classified, nodata, bins, adjustments,
         cmap=cmap, colors=colors)
+    report.n_zero = len(zeros)
+    map_obj._state.classification_reports[layer_id] = report
 
-    # Capture raw values before dissolve for the legend histogram
+    # Capture raw values before dissolve for the legend histogram (the zeros
+    # of zero_class are left out, they are not part of the classes).
     hist_values = classified[column].to_numpy(dtype=float, copy=True)
+
+    # The zeros join the data as one more class, after the computed ones.
+    fill_colors = list(colors)
+    zero_index = None
+    if not zeros.empty:
+        zero_index = len(colors)
+        fill_colors.append(zero_color)
+        zeros = zeros.copy()
+        zeros["_class"] = zero_index
+        classified = gpd.GeoDataFrame(
+            pd.concat([classified, zeros]), crs=classified.crs)
 
     classified, opacity_levels = _resolve_opacity_bins(
         classified, opacity_column, opacity_bins)
@@ -531,7 +578,7 @@ def add_choropleth(
             frame = _class_index(frame)
 
         # Assign colors
-        frame["_color"] = frame["_class"].map(lambda c: colors[c])
+        frame["_color"] = frame["_class"].map(lambda c: fill_colors[c])
         return frame
 
     classified = _finish(full_classified.copy())
@@ -564,11 +611,12 @@ def add_choropleth(
         clipped = data.clip(mask=clip_geom)
         clipped = clipped[~clipped.is_empty] if not clipped.empty else clipped
         if not clipped.empty:
-            _draw_classified_gdf(viewport, clipped, colors, column, stroke, sw, z, layer_id,
+            _draw_classified_gdf(viewport, clipped, fill_colors, column, stroke, sw, z, layer_id,
                                  simplify=simplify, opacity_column=opacity_column,
                                  min_opacity=min_opacity, max_opacity=max_opacity,
                                  blend_background=blend_background,
-                                 border_cfg=border_cfg, border_report=report)
+                                 border_cfg=border_cfg, border_report=report,
+                                 zero_index=zero_index)
         nd_clipped = nd.clip(mask=clip_geom) if not nd.empty else nd
         nd_clipped = nd_clipped[~nd_clipped.is_empty] if not nd_clipped.empty else nd_clipped
         if not nd_clipped.empty:
@@ -598,11 +646,11 @@ def add_choropleth(
             cart_data = map_obj._prepare_cartouche_data(cart_frame, params)
             cart_nd = map_obj._prepare_cartouche_data(cart_nodata, params)
             if not cart_data.empty:
-                _draw_classified_gdf(vp, cart_data, colors, column, stroke, sw, z, layer_id,
+                _draw_classified_gdf(vp, cart_data, fill_colors, column, stroke, sw, z, layer_id,
                                      simplify=simplify, opacity_column=opacity_column,
                                      min_opacity=min_opacity, max_opacity=max_opacity,
                                      blend_background=blend_background,
-                                     border_cfg=border_cfg)
+                                     border_cfg=border_cfg, zero_index=zero_index)
             if not cart_nd.empty:
                 _draw_nodata_gdf(vp, cart_nd, legend_cfg.hatch_color, sw, z, layer_id,
                                  map_obj.svg._defs, hatch_style=legend_cfg.hatch_style,
@@ -620,6 +668,7 @@ def add_choropleth(
         stacked = stack_legend(map_obj, legend_cfg)
         record_legend(map_obj, stacked, _draw_legend(
             map_obj.svg, colors, bins, legend_cfg, not nodata.empty,
-            map_obj.main, map_obj, values=hist_values))
+            map_obj.main, map_obj, values=hist_values,
+            zero_color=None if zeros.empty else zero_color))
 
     return layer_id
