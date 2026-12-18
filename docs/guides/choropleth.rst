@@ -69,6 +69,13 @@ These are passed as keyword arguments to ``Choropleth(gdf, ...)``.
      - ``None``
      - Make the borders between neighbours of similar colour visible
        (``True``, ``"check"`` or a dict).  See :ref:`border-contrast`.
+   * - ``zero_class``
+     - ``False``
+     - Set the values equal to 0 apart from the classes, in their own
+       colour and legend swatch.  See :ref:`zero-class`.
+   * - ``zero_color``
+     - ``"#ffffff"``
+     - Fill of the zero values with ``zero_class``.
    * - ``on_zoom``
      - ``True``
      - Render this layer on the zoom viewport.
@@ -78,6 +85,38 @@ These are passed as keyword arguments to ``Choropleth(gdf, ...)``.
    * - ``legend``
      - ``None``
      - Legend sub-config dict.  See tables below.
+
+.. _zero-class:
+
+Zeros apart from the classes
+----------------------------
+
+When 0 means "none" (no case, no donor), it is a state of its own rather than
+the low end of the first class. ``zero_class=True`` takes the values equal to 0
+out of the classification: the bounds are computed on the non-zero values only,
+and the zeros are drawn in ``zero_color`` (white by default).
+
+.. code-block:: python
+
+   m.add(Choropleth(gdf, column="rate", method="Quantiles", num_classes=4,
+                    zero_class=True, zero_color="#ffffff",
+                    legend=Legend("Rate", zero_label="None",
+                                  nodata_label="No data")))
+
+* The legend shows the zeros by a swatch of their own, between the classes and
+  the no-data swatch, set apart like the latter, horizontal or vertical. Its
+  label is the legend's ``zero_label`` (default ``"0"``). The swatch is drawn
+  only when the data holds zeros.
+* The zero colour comes on top of the ``num_classes`` classes: a ``cmap`` list
+  gives the class colours only. Custom breaks in ``method`` cover the non-zero
+  values.
+* The histogram of the legend leaves the zeros out, so they do not swell its
+  first bar.
+* The zeros keep their colour in the zoom and the cartouches, with ``detail``,
+  ``dissolve`` and ``simplify`` alike. Their areas carry the usual attributes,
+  with the CSS class ``choropleth-zero``.
+* Only an exact 0 counts. ``layer.report.n_zero`` gives the number of zeros,
+  which are counted neither in the classes nor in ``n_valid``.
 
 .. _border-contrast:
 
@@ -304,6 +343,9 @@ Choropleth-specific fields
    * - ``nodata_label``
      - ``"N/A"``
      - Label for missing-value swatch.
+   * - ``zero_label``
+     - ``"0"``
+     - Label of the zero swatch, with ``zero_class``.
    * - ``nodata_gap``
      - 10
      - Gap between last class swatch and N/A swatch (SVG px).

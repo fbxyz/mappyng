@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0 (2026-12-18)
+
+### Added
+
+- `Choropleth(zero_class=True)`: the values equal to 0 are left out of the classification and drawn in `zero_color` (white by default), with a swatch of their own in the legend, between the classes and the no-data swatch (`zero_label`, default `"0"`). The histogram leaves them out, the zoom and the cartouches keep their colour, and `layer.report.n_zero` counts them.
+
 ## 1.2.0 (2026-11-19)
 
 ### Added
