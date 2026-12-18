@@ -121,8 +121,8 @@ class Choropleth(Layer):
         Set the values equal to 0 apart (default False): they are left out
         of the classification, whose bounds (custom breaks included) cover
         the non-zero values only, and are drawn in *zero_color* on every
-        viewport. The legend shows them by a swatch of their own, between
-        the classes and the no-data swatch, labelled by its ``zero_label``
+        viewport. The legend shows them as one more class, from 0 to 0,
+        placed before the first class and labelled by its ``zero_label``
         (default ``"0"``); the histogram leaves them out. The areas keep
         the usual attributes, with the CSS class ``choropleth-zero``. Only
         an exact 0 counts.

@@ -105,33 +105,43 @@ class TestZeroClass:
         assert zero and {p.get("fill") for p in zero} == {ZERO}
 
     @pytest.mark.parametrize("orientation", ["horizontal", "vertical"])
-    def test_legend_zero_swatch_between_classes_and_nodata(self, gdf, orientation):
+    @pytest.mark.parametrize("label_position", ["border", "center"])
+    def test_legend_zero_swatch_before_the_first_class(
+            self, gdf, orientation, label_position):
         _, svg = _render(gdf, num_classes=4, legend={
-            "orientation": orientation, "zero_label": "None",
-            "nodata_label": "No data"})
+            "orientation": orientation, "label_position": label_position,
+            "zero_label": "None", "nodata_label": "No data"})
         rects = _legend(svg)
         zero = rects["choropleth-legend-zero"]
-        nodata = rects["choropleth-legend-nodata"]
-        last = rects["choropleth-legend-swatch-3"]
         assert zero.get("fill") == ZERO
         texts = [t.text for t in svg.iter(SVG + "text")]
         assert "None" in texts and "No data" in texts
+        # One more swatch at the start of the classes. In a vertical
+        # "border" legend, a little room keeps the labels apart.
         key = "x" if orientation == "horizontal" else "y"
-        if orientation == "horizontal":
-            assert (float(last.get("x")) < float(zero.get("x"))
-                    < float(nodata.get("x")))
-        else:
-            # Own column to the right, the zero above the no-data swatch.
-            assert float(zero.get("x")) > float(last.get("x"))
-            assert float(zero.get(key)) < float(nodata.get(key))
+        pos = [float(rects[k].get(key)) for k in (
+            "choropleth-legend-zero", "choropleth-legend-swatch-0",
+            "choropleth-legend-swatch-1")]
+        assert pos[0] < pos[1] < pos[2]
+        if orientation == "horizontal" or label_position == "center":
+            assert pos[1] - pos[0] == pytest.approx(pos[2] - pos[1])
+        other = "y" if key == "x" else "x"
+        assert (zero.get(other)
+                == rects["choropleth-legend-swatch-0"].get(other))
+
+    def test_horizontal_nodata_right_after_the_classes(self, gdf):
+        _, svg = _render(gdf, num_classes=4)
+        rects = _legend(svg)
+        assert (float(rects["choropleth-legend-swatch-3"].get("x"))
+                < float(rects["choropleth-legend-nodata"].get("x")))
 
     def test_vertical_legend_below(self, gdf):
         _, svg = _render(gdf, num_classes=4, legend={
             "orientation": "vertical", "nodata_position": "below"})
         rects = _legend(svg)
         ys = [float(rects[k].get("y")) for k in (
-            "choropleth-legend-swatch-3", "choropleth-legend-zero",
-            "choropleth-legend-nodata")]
+            "choropleth-legend-zero", "choropleth-legend-swatch-0",
+            "choropleth-legend-swatch-3", "choropleth-legend-nodata")]
         assert ys == sorted(ys)
         assert "0" in [t.text for t in svg.iter(SVG + "text")]
 

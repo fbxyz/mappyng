@@ -89,8 +89,8 @@ class ChoroplethLegendConfig(BaseLegendConfig):
     nodata_label : str or None
         Custom label for missing-value swatch.  Defaults to ``"N/A"``.
     zero_label : str or None
-        Label of the zero swatch drawn with ``zero_class``. Defaults to
-        ``"0"``.
+        Label of the zero class drawn with ``zero_class``, before the
+        first class. Defaults to ``"0"``.
     nodata_position : str
         Vertical legend only: ``"right"`` (default) puts the N/A swatch in
         a column to the right of the classes, ``"below"`` puts it under the
@@ -392,8 +392,8 @@ def _draw_legend(
 
     Supports horizontal (classic boundary labels) and vertical
     (swatch + range text) orientations. Returns the legend bounding box.
-    With *zero_color*, a zero swatch is drawn apart from the classes,
-    before the no-data swatch.
+    With *zero_color*, a zero swatch (a class from 0 to 0) is drawn
+    before the first class.
     """
     if config.labels is not None and len(config.labels) != len(colors):
         raise ValueError(
@@ -455,27 +455,19 @@ def _draw_nodata_entry(
     return estimate_text_width(nd_label, font_size)
 
 
-def _draw_zero_entry(
-    legend_g, config: ChoroplethLegendConfig, color: str,
-    x: float, y: float, sw_w: float, sw_h: float, font_size: float,
-    ff: str, fc: str,
-) -> float:
-    """Draw the zero swatch at (x, y) and its label to the right of it.
-
-    Returns the estimated width of the label.
-    """
+def _draw_zero_swatch(legend_g, config, x, y, sw_w, sw_h, color, fc):
+    """Draw the swatch of the zero class, placed before the first class."""
     suffix = legend_id_suffix(legend_g, "choropleth-legend")
     add_legend_swatch(
         legend_g, x, y, sw_w, sw_h, config, fill=color, stroke=fc,
         id=f"choropleth-legend{suffix}-zero",
         css_class="choropleth-legend choropleth-zero",
     )
-    label = config.zero_label or D.LEGEND_ZERO_LABEL
-    add_legend_text(
-        legend_g, x + sw_w + config.nodata_label_gap,
-        y + sw_h / 2 + font_size * 0.35, label, font_size, ff, fc,
-    )
-    return estimate_text_width(label, font_size)
+
+
+def _zero_label(config: ChoroplethLegendConfig) -> str:
+    """Label of the zero class: the legend's zero_label, or '0'."""
+    return config.zero_label or D.LEGEND_ZERO_LABEL
 
 
 def _draw_class_swatch(legend_g, config, x, y, sw_w, sw_h, color, i, fc):
@@ -514,6 +506,13 @@ def _draw_legend_horizontal(
     legend_g, legend_x, legend_y, y_cursor = begin_legend(
         svg_doc, "choropleth-legend", config, main_viewport.viewbox)
 
+    # ---- Zero class: one more swatch before the first class ----
+    zero_x = legend_x
+    if zero_color is not None:
+        _draw_zero_swatch(legend_g, config, zero_x, y_cursor, sw_w, sw_h,
+                          zero_color, fc)
+        legend_x += sw_w + sw_gap
+
     # ---- Color swatches ----
     for i, color in enumerate(colors):
         _draw_class_swatch(legend_g, config, legend_x + i * (sw_w + sw_gap),
@@ -531,6 +530,15 @@ def _draw_legend_horizontal(
 
     label_texts: list[str] = []
     last_lx = legend_x
+    if zero_color is not None:
+        # The zero class has 0 for both bounds: one label, centred.
+        lx = zero_x + sw_w / 2
+        label_texts.append(_zero_label(config))
+        add_legend_text(
+            legend_g, lx, label_y, label_texts[-1], font_size, ff, fc,
+            anchor=config.label_anchor if label_rot else "middle",
+            **(rotation(lx) if label_rot else {}),
+        )
     if config.label_position == "center" or config.labels is not None:
         # n labels, one per swatch, centered inside each swatch. Custom
         # labels name the classes, so they are always centred.
@@ -572,14 +580,8 @@ def _draw_legend_horizontal(
                 add_legend_text(legend_g, lx, label_y, _fmt_bin(config, value),
                                 font_size, ff, fc, anchor=anchor)
 
-    # ---- Zero and no-data entries, each set apart by nodata_gap, with
-    # their label to the right of the swatch ----
+    # ---- No-data entry, set apart by nodata_gap, label to the right ----
     x1 = legend_x + total_w
-    if zero_color is not None:
-        zero_label_w = _draw_zero_entry(
-            legend_g, config, zero_color, x1 + config.nodata_gap, y_cursor,
-            sw_w, sw_h, font_size, ff, fc)
-        x1 += config.nodata_gap + sw_w + config.nodata_label_gap + zero_label_w
     if has_nodata:
         nd_label_w = _draw_nodata_entry(
             legend_g, svg_doc, config, "hatch-legend-choropleth-horiz",
@@ -605,7 +607,7 @@ def _draw_legend_horizontal(
     # ---- Frame (encloses the no-data entry and the labels) ----
     draw_config_frame(
         legend_g, svg_doc, config,
-        legend_x, legend_y - font_size, x1 - legend_x,
+        zero_x, legend_y - font_size, x1 - zero_x,
         y1 - (legend_y - font_size),
     )
 
@@ -618,7 +620,7 @@ def _draw_legend_horizontal(
             x1 = hist_bbox[2]
             y1 = max(y1, hist_bbox[3])
 
-    return (legend_x, legend_y, x1, y1)
+    return (zero_x, legend_y, x1, y1)
 
 
 def _draw_legend_vertical(
@@ -657,14 +659,30 @@ def _draw_legend_vertical(
     # Determine effective mode
     use_border = (config.label_position == "border") and (config.labels is None)
 
+    # ---- Zero class: one more swatch above the first class ----
+    label_x = legend_x + sw_w + label_gap
+    max_label_w = 0.0
+    nd_top = y_cursor
+    if zero_color is not None:
+        _draw_zero_swatch(legend_g, config, legend_x, y_cursor, sw_w, sw_h,
+                          zero_color, fc)
+        # The zero class has 0 for both bounds: one label, centred.
+        label = _zero_label(config)
+        add_legend_text(legend_g, label_x,
+                        y_cursor + sw_h / 2 + font_size * 0.35, label,
+                        font_size, ff, fc)
+        max_label_w = estimate_text_width(label, font_size)
+        y_cursor += sw_h + sw_gap
+        if use_border:
+            # The lower bound of the first class sits on the junction: keep
+            # it clear of the centred zero label.
+            y_cursor += max(0.0, 2.4 * font_size - sw_h - sw_gap)
+
     # ---- Color swatches (always the same) ----
     for i, color in enumerate(colors):
         _draw_class_swatch(legend_g, config, legend_x,
                            y_cursor + i * (sw_h + sw_gap),
                            sw_w, sw_h, color, i, fc)
-
-    label_x = legend_x + sw_w + label_gap
-    max_label_w = 0.0
 
     # ---- Labels: (baseline y, text) pairs ----
     if use_border:
@@ -701,35 +719,24 @@ def _draw_legend_vertical(
     else:
         y_content_bottom = y_cursor + (num - 1) * (sw_h + sw_gap) + sw_h
 
-    # ---- Zero and no-data entries, apart from the classes: in their own
-    # column to the right, or under the classes. The zero comes first. ----
-    entries: list = []
-    if zero_color is not None:
-        entries.append(lambda x, y: _draw_zero_entry(
-            legend_g, config, zero_color, x, y, sw_w, sw_h, font_size, ff, fc))
-    if has_nodata:
-        entries.append(lambda x, y: _draw_nodata_entry(
-            legend_g, svg_doc, config, "hatch-legend-choropleth",
-            x, y, sw_w, sw_h, font_size, ff, fc))
+    # ---- No-data entry, apart from the classes: in its own column to the
+    # right, or under the classes ----
     nd_col_w = 0.0
-    if entries and config.nodata_position == "below":
-        entry_y = y_content_bottom + config.nodata_gap
-        for draw in entries:
-            entry_label_w = draw(legend_x, entry_y)
-            max_label_w = max(max_label_w,
-                              config.nodata_label_gap - label_gap + entry_label_w)
-            y_content_bottom = entry_y + sw_h
-            entry_y += sw_h + sw_gap
-    elif entries:
+    if has_nodata and config.nodata_position == "below":
+        nd_y = y_content_bottom + config.nodata_gap
+        nd_label_w = _draw_nodata_entry(
+            legend_g, svg_doc, config, "hatch-legend-choropleth",
+            legend_x, nd_y, sw_w, sw_h, font_size, ff, fc)
+        max_label_w = max(max_label_w,
+                          config.nodata_label_gap - label_gap + nd_label_w)
+        y_content_bottom = nd_y + sw_h
+    elif has_nodata:
         nd_col_x = legend_x + sw_w + label_gap + max_label_w + config.nodata_gap
-        entry_label_w = 0.0
-        for i, draw in enumerate(entries):
-            entry_label_w = max(entry_label_w,
-                                draw(nd_col_x, y_cursor + i * (sw_h + sw_gap)))
-        nd_col_w = config.nodata_gap + sw_w + config.nodata_label_gap + entry_label_w
-        y_content_bottom = max(
-            y_content_bottom,
-            y_cursor + (len(entries) - 1) * (sw_h + sw_gap) + sw_h)
+        nd_label_w = _draw_nodata_entry(
+            legend_g, svg_doc, config, "hatch-legend-choropleth",
+            nd_col_x, nd_top, sw_w, sw_h, font_size, ff, fc)
+        nd_col_w = config.nodata_gap + sw_w + config.nodata_label_gap + nd_label_w
+        y_content_bottom = max(y_content_bottom, nd_top + sw_h)
 
     content_w = sw_w + label_gap + max_label_w + nd_col_w
     title_size = config.title_fontsize or D.LEGEND_TITLE_FONT_SIZE

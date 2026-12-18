@@ -408,9 +408,9 @@ def add_choropleth(
         Set the values equal to 0 apart: they are left out of the
         classification (the bounds, custom breaks included, cover the
         non-zero values only, and the histogram leaves them out), drawn in
-        *zero_color* on every viewport, and shown in the legend by a swatch
-        of their own, between the classes and the no-data swatch, labelled
-        by the legend's ``zero_label``. Only an exact 0 counts. Default
+        *zero_color* on every viewport, and shown in the legend as one more
+        class, from 0 to 0, placed before the first class and labelled by
+        the legend's ``zero_label``. Only an exact 0 counts. Default
         False.
     zero_color : str
         Fill of the zero values with *zero_class* (default white).
