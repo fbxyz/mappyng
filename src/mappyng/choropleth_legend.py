@@ -78,8 +78,9 @@ class ChoroplethLegendConfig(BaseLegendConfig):
         ``{high}`` (default ``"from {low} to {high}"``; for French,
         ``"de {low} à {high}"``).
     label_anchor : str
-        SVG ``text-anchor`` for rotated labels: ``"middle"`` (default) or
-        ``"end"``.
+        Rotated labels: ``"middle"`` (default), the centre of the text right
+        under its boundary, whatever its length and angle; ``"end"``, the
+        end of the text under it.
     label_margin : float
         Gap in SVG px between the bottom of swatches and label baseline.
     nodata_gap : float
@@ -89,8 +90,9 @@ class ChoroplethLegendConfig(BaseLegendConfig):
     nodata_label : str or None
         Custom label for missing-value swatch.  Defaults to ``"N/A"``.
     zero_label : str or None
-        Label of the zero class drawn with ``zero_class``, before the
-        first class. Defaults to ``"0"``.
+        Label of the zero class drawn with ``zero_class`` when
+        ``label_position="center"`` (in ``"border"`` mode its two bounds
+        read 0). Defaults to ``"0"``.
     nodata_position : str
         Vertical legend only: ``"right"`` (default) puts the N/A swatch in
         a column to the right of the classes, ``"below"`` puts it under the
@@ -392,8 +394,8 @@ def _draw_legend(
 
     Supports horizontal (classic boundary labels) and vertical
     (swatch + range text) orientations. Returns the legend bounding box.
-    With *zero_color*, a zero swatch (a class from 0 to 0) is drawn
-    before the first class.
+    With *zero_color*, the zero class (from 0 to 0) is drawn first, set
+    apart from the other classes.
     """
     if config.labels is not None and len(config.labels) != len(colors):
         raise ValueError(
@@ -480,6 +482,53 @@ def _draw_class_swatch(legend_g, config, x, y, sw_w, sw_h, color, i, fc):
     )
 
 
+# Share of the font size taken by the narrow characters of a number
+# (point, comma, space), the others counting as a digit; and the height of
+# a digit above the baseline.
+_NARROW_CHARS = ".,:;' \u00a0\u202f"
+_DIGIT_HEIGHT = 0.72
+
+
+def _label_width(text: str, font_size: float) -> float:
+    """Width of a label (SVG px), narrow for points, commas and spaces."""
+    return sum((0.28 if c in _NARROW_CHARS else 0.55) for c in text) * font_size
+
+
+def _add_rotated_label(
+    parent, x: float, top: float, text: str, angle: float, anchor: str,
+    font_size: float, ff: str, fc: str,
+) -> tuple[float, float, float, float]:
+    """Draw a label turned by *angle* degrees, hanging under *top*.
+
+    With the ``"middle"`` anchor, the centre of the turned text sits right
+    under *x*, whatever its length (decimals, thousands) and its angle; with
+    ``"start"`` or ``"end"``, that end of the text does. The highest point
+    of the text is on *top*. Returns the bounding box (x0, y0, x1, y1).
+    """
+    w = _label_width(text, font_size)
+    h = _DIGIT_HEIGHT * font_size
+    a = {"start": 0.0, "end": w}.get(anchor, w / 2)
+    t = math.radians(angle)
+    cos, sin = math.cos(t), math.sin(t)
+
+    def turn(u, v):
+        return u * cos - v * sin, u * sin + v * cos
+
+    # Point of the text set under x, in the frame of the text (origin on the
+    # anchor, baseline along u, v pointing down).
+    px, _ = turn(w / 2 - a if anchor == "middle" else 0.0, -h / 2)
+    corners = [turn(u, v) for u in (-a, w - a) for v in (-h, 0.0)]
+    ax = x - px
+    ay = top - min(cy for _, cy in corners)
+    add_legend_text(
+        parent, ax, ay, text, font_size, ff, fc, anchor=None,
+        transform=f"rotate({angle}, {ax:.2f}, {ay:.2f})",
+        **{"text-anchor": anchor},
+    )
+    return (ax + min(cx for cx, _ in corners), ay + min(cy for _, cy in corners),
+            ax + max(cx for cx, _ in corners), ay + max(cy for _, cy in corners))
+
+
 def _draw_legend_horizontal(
     svg_doc,
     colors: list[str],
@@ -490,7 +539,11 @@ def _draw_legend_horizontal(
     values: np.ndarray | None = None,
     zero_color: str | None = None,
 ):
-    """Draw a horizontal choropleth legend (classic boundary labels). Returns (x0,y0,x1,y1)."""
+    """Draw a horizontal choropleth legend (classic boundary labels). Returns (x0,y0,x1,y1).
+
+    With *zero_color*, the zero class comes first, set apart from the
+    classes by ``nodata_gap``, with 0 for both bounds.
+    """
     num = len(colors)
 
     sw_w = config.swatch_width
@@ -499,6 +552,7 @@ def _draw_legend_horizontal(
     sw_gap = config.swatch_spacing
     font_size, fc, ff = legend_fonts(config)
     label_rot = config.label_rotation
+    centred = config.label_position == "center" or config.labels is not None
 
     # Total width of swatches + gaps
     total_w = num * sw_w + (num - 1) * sw_gap
@@ -506,12 +560,24 @@ def _draw_legend_horizontal(
     legend_g, legend_x, legend_y, y_cursor = begin_legend(
         svg_doc, "choropleth-legend", config, main_viewport.viewbox)
 
-    # ---- Zero class: one more swatch before the first class ----
+    # Labels: (x, text, anchor when not turned). Turned labels are centred
+    # on x; level ones keep their anchor, on one baseline.
+    labels: list[tuple[float, str, str]] = []
+
+    # ---- Zero class: a swatch of its own before the classes ----
     zero_x = legend_x
     if zero_color is not None:
         _draw_zero_swatch(legend_g, config, zero_x, y_cursor, sw_w, sw_h,
                           zero_color, fc)
-        legend_x += sw_w + sw_gap
+        zero = _fmt_bin(config, 0)
+        if centred:
+            labels.append((zero_x + sw_w / 2, _zero_label(config), "middle"))
+        elif not label_rot and 2 * _label_width(zero, font_size) > sw_w:
+            # Level bounds too wide to stand side by side: one, centred.
+            labels.append((zero_x + sw_w / 2, zero, "middle"))
+        else:
+            labels += [(zero_x, zero, "start"), (zero_x + sw_w, zero, "end")]
+        legend_x += sw_w + config.nodata_gap
 
     # ---- Color swatches ----
     for i, color in enumerate(colors):
@@ -519,38 +585,12 @@ def _draw_legend_horizontal(
                            y_cursor, sw_w, sw_h, color, i, fc)
 
     # ---- Bin labels ----
-    label_y = y_cursor + sw_h + config.label_margin + font_size
-    # When middle anchor + rotation: the right half of the text rises toward the swatches.
-    # Add extra vertical margin = (sw_w/2) * sin(|angle|) to prevent overlap.
-    if label_rot and config.label_anchor == "middle":
-        label_y += (sw_w / 2) * math.sin(math.radians(abs(label_rot)))
-
-    def rotation(lx):
-        return {"transform": f"rotate({label_rot}, {lx:.2f}, {label_y:.2f})"}
-
-    label_texts: list[str] = []
-    last_lx = legend_x
-    if zero_color is not None:
-        # The zero class has 0 for both bounds: one label, centred.
-        lx = zero_x + sw_w / 2
-        label_texts.append(_zero_label(config))
-        add_legend_text(
-            legend_g, lx, label_y, label_texts[-1], font_size, ff, fc,
-            anchor=config.label_anchor if label_rot else "middle",
-            **(rotation(lx) if label_rot else {}),
-        )
-    if config.label_position == "center" or config.labels is not None:
+    if centred:
         # n labels, one per swatch, centered inside each swatch. Custom
         # labels name the classes, so they are always centred.
-        for i in range(num):
-            lx = last_lx = legend_x + i * (sw_w + sw_gap) + sw_w / 2
-            label_texts.append(_class_label(config, bins, i))
-            add_legend_text(
-                legend_g, lx, label_y, label_texts[-1],
-                font_size, ff, fc,
-                anchor=config.label_anchor if label_rot else "middle",
-                **(rotation(lx) if label_rot else {}),
-            )
+        labels += [(legend_x + i * (sw_w + sw_gap) + sw_w / 2,
+                    _class_label(config, bins, i), "middle")
+                   for i in range(num)]
     else:
         # Default "border" mode: n+1 labels.
         # Labels at i=0 (far left) and i=n (far right) sit at the outer edges of
@@ -559,26 +599,37 @@ def _draw_legend_horizontal(
         n_bins = len(bins)
         for i, value in enumerate(bins):
             if i == 0:
-                lx = legend_x
+                lx, anchor = legend_x, "start"
             elif i == n_bins - 1:
-                lx = legend_x + (i - 1) * (sw_w + sw_gap) + sw_w
+                lx, anchor = legend_x + (i - 1) * (sw_w + sw_gap) + sw_w, "end"
             else:
                 # Center of the gap between swatch[i-1] and swatch[i]
                 lx = legend_x + (i - 1) * (sw_w + sw_gap) + sw_w + sw_gap / 2
-            last_lx = lx
-            label_texts.append(_fmt_bin(config, value))
+                anchor = "middle"
+            labels.append((lx, _fmt_bin(config, value), anchor))
 
-            if label_rot:
-                add_legend_text(
-                    legend_g, lx, label_y, _fmt_bin(config, value),
-                    font_size, ff, fc, anchor=None,
-                    **rotation(lx), **{"text-anchor": config.label_anchor},
-                )
-            else:
-                anchor = ("start" if i == 0
-                          else "end" if i == n_bins - 1 else "middle")
-                add_legend_text(legend_g, lx, label_y, _fmt_bin(config, value),
-                                font_size, ff, fc, anchor=anchor)
+    label_top = y_cursor + sw_h + config.label_margin
+    label_x0 = zero_x
+    label_x1 = legend_x + total_w
+    if label_rot:
+        # Turned labels hang under the swatches, the centre of each one
+        # right under its boundary, its length and angle taken into account.
+        y1 = label_top
+        for lx, text, _ in labels:
+            bx0, _, bx1, by1 = _add_rotated_label(
+                legend_g, lx, label_top + font_size * (1 - _DIGIT_HEIGHT),
+                text, label_rot, config.label_anchor, font_size, ff, fc)
+            label_x0, label_x1 = min(label_x0, bx0), max(label_x1, bx1)
+            y1 = max(y1, by1 + font_size * 0.3)
+    else:
+        label_y = label_top + font_size
+        for lx, text, anchor in labels:
+            add_legend_text(legend_g, lx, label_y, text, font_size, ff, fc,
+                            anchor=anchor)
+            w = _label_width(text, font_size)
+            off = {"start": 0.0, "end": w}.get(anchor, w / 2)
+            label_x1 = max(label_x1, lx - off + w)
+        y1 = label_y + font_size
 
     # ---- No-data entry, set apart by nodata_gap, label to the right ----
     x1 = legend_x + total_w
@@ -588,26 +639,12 @@ def _draw_legend_horizontal(
             x1 + config.nodata_gap, y_cursor,
             sw_w, sw_h, font_size, ff, fc)
         x1 += config.nodata_gap + sw_w + config.nodata_label_gap + nd_label_w
-
-    # Rotated labels reach below their baseline and past the last swatch:
-    # count their full length, whichever way they turn.
-    y1 = label_y + font_size
-    max_label_w = max(
-        (estimate_text_width(t, font_size) for t in label_texts), default=0.0)
-    if label_rot:
-        theta = math.radians(abs(label_rot))
-        y1 = label_y + max_label_w * math.sin(theta) + font_size * 0.3
-        x1 = max(x1, last_lx + max_label_w * abs(math.cos(theta)))
-    elif label_texts and (config.label_position == "center"
-                          or config.labels is not None):
-        # Centred labels may be wider than their swatch.
-        x1 = max(x1, last_lx + estimate_text_width(label_texts[-1],
-                                                   font_size) / 2)
+    x1 = max(x1, label_x1)
 
     # ---- Frame (encloses the no-data entry and the labels) ----
     draw_config_frame(
         legend_g, svg_doc, config,
-        zero_x, legend_y - font_size, x1 - zero_x,
+        label_x0, legend_y - font_size, x1 - label_x0,
         y1 - (legend_y - font_size),
     )
 
@@ -620,7 +657,7 @@ def _draw_legend_horizontal(
             x1 = hist_bbox[2]
             y1 = max(y1, hist_bbox[3])
 
-    return (zero_x, legend_y, x1, y1)
+    return (label_x0, legend_y, x1, y1)
 
 
 def _draw_legend_vertical(
@@ -659,24 +696,29 @@ def _draw_legend_vertical(
     # Determine effective mode
     use_border = (config.label_position == "border") and (config.labels is None)
 
-    # ---- Zero class: one more swatch above the first class ----
+    # ---- Zero class: a swatch of its own above the classes, set apart by
+    # nodata_gap, with 0 for both bounds ----
     label_x = legend_x + sw_w + label_gap
     max_label_w = 0.0
     nd_top = y_cursor
     if zero_color is not None:
         _draw_zero_swatch(legend_g, config, legend_x, y_cursor, sw_w, sw_h,
                           zero_color, fc)
-        # The zero class has 0 for both bounds: one label, centred.
-        label = _zero_label(config)
-        add_legend_text(legend_g, label_x,
-                        y_cursor + sw_h / 2 + font_size * 0.35, label,
-                        font_size, ff, fc)
-        max_label_w = estimate_text_width(label, font_size)
-        y_cursor += sw_h + sw_gap
         if use_border:
-            # The lower bound of the first class sits on the junction: keep
-            # it clear of the centred zero label.
-            y_cursor += max(0.0, 2.4 * font_size - sw_h - sw_gap)
+            zero = _fmt_bin(config, 0)
+            zero_rows = [(y_cursor - sw_gap / 2, zero),
+                         (y_cursor + sw_h + sw_gap / 2, zero)]
+            # Room between the upper bound of the zero class and the lower
+            # bound of the first class.
+            zero_gap = max(config.nodata_gap, sw_gap + font_size * 1.8)
+        else:
+            zero_rows = [(y_cursor + sw_h / 2, _zero_label(config))]
+            zero_gap = config.nodata_gap
+        for row_y, label in zero_rows:
+            add_legend_text(legend_g, label_x, row_y + font_size * 0.35,
+                            label, font_size, ff, fc)
+            max_label_w = max(max_label_w, _label_width(label, font_size))
+        y_cursor += sw_h + zero_gap
 
     # ---- Color swatches (always the same) ----
     for i, color in enumerate(colors):
@@ -955,9 +997,9 @@ def _draw_factor_legend(svg_doc, colors, bins, config, has_nodata,
 
         # Break values at the class boundaries, rotated like the choropleth.
         label_rot = config.label_rotation
-        lbl_y = bar_top + sw_h + config.label_margin + vfs
-        if label_rot and config.label_anchor == "middle":
-            lbl_y += (sw_w / 2) * math.sin(math.radians(abs(label_rot)))
+        lbl_top = bar_top + sw_h + config.label_margin
+        lbl_y = lbl_top + vfs
+        y = lbl_y + vfs
         last = len(bins) - 1
         for i, value in enumerate(bins):
             if i == 0:
@@ -966,14 +1008,18 @@ def _draw_factor_legend(svg_doc, colors, bins, config, has_nodata,
                 ex = bar_x + bar_w
             else:
                 ex = bar_x + i * (sw_w + sw_gap) - sw_gap / 2
-            extra = ({"transform": f"rotate({label_rot}, {ex:.2f}, {lbl_y:.2f})"}
-                     if label_rot else {})
-            add_legend_text(legend_g, ex, lbl_y, _fmt_bin(config, value),
-                            vfs, ff, fc,
-                            anchor=config.label_anchor if label_rot else "middle",
-                            **extra)
+            if label_rot:
+                # Centred under the boundary, length and angle counted.
+                bx0, _, bx1, by1 = _add_rotated_label(
+                    legend_g, ex, lbl_top + vfs * (1 - _DIGIT_HEIGHT),
+                    _fmt_bin(config, value), label_rot, config.label_anchor,
+                    vfs, ff, fc)
+                x1 = max(x1, bx1)
+                y = max(y, by1 + vfs * 0.3)
+            else:
+                add_legend_text(legend_g, ex, lbl_y, _fmt_bin(config, value),
+                                vfs, ff, fc, anchor="middle")
         x1 = max(x1, legend_x + content_w)
-        y = lbl_y + vfs
 
         if has_nodata:
             fill, hc = ensure_nodata_hatch(svg_doc, config, hatch_id)

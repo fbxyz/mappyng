@@ -106,7 +106,7 @@ class TestZeroClass:
 
     @pytest.mark.parametrize("orientation", ["horizontal", "vertical"])
     @pytest.mark.parametrize("label_position", ["border", "center"])
-    def test_legend_zero_swatch_before_the_first_class(
+    def test_legend_zero_class_first_and_set_apart(
             self, gdf, orientation, label_position):
         _, svg = _render(gdf, num_classes=4, legend={
             "orientation": orientation, "label_position": label_position,
@@ -115,16 +115,21 @@ class TestZeroClass:
         zero = rects["choropleth-legend-zero"]
         assert zero.get("fill") == ZERO
         texts = [t.text for t in svg.iter(SVG + "text")]
-        assert "None" in texts and "No data" in texts
-        # One more swatch at the start of the classes. In a vertical
-        # "border" legend, a little room keeps the labels apart.
+        assert "No data" in texts
+        if label_position == "center":
+            assert "None" in texts
+        else:
+            # A class from 0 to 0: both bounds are 0.
+            # (The third "0.0" is the lower bound of the first class, 1e-9.)
+            assert texts.count("0.0") >= 2 and "None" not in texts
+        # First, and set apart: more room before the first class than
+        # between two classes.
         key = "x" if orientation == "horizontal" else "y"
         pos = [float(rects[k].get(key)) for k in (
             "choropleth-legend-zero", "choropleth-legend-swatch-0",
             "choropleth-legend-swatch-1")]
         assert pos[0] < pos[1] < pos[2]
-        if orientation == "horizontal" or label_position == "center":
-            assert pos[1] - pos[0] == pytest.approx(pos[2] - pos[1])
+        assert pos[1] - pos[0] > pos[2] - pos[1]
         other = "y" if key == "x" else "x"
         assert (zero.get(other)
                 == rects["choropleth-legend-swatch-0"].get(other))
@@ -143,7 +148,6 @@ class TestZeroClass:
             "choropleth-legend-zero", "choropleth-legend-swatch-0",
             "choropleth-legend-swatch-3", "choropleth-legend-nodata")]
         assert ys == sorted(ys)
-        assert "0" in [t.text for t in svg.iter(SVG + "text")]
 
     def test_no_zero_swatch_without_zeros(self, gdf):
         g = gdf[gdf["v"] != 0]
@@ -178,3 +182,49 @@ class TestZeroClass:
         svg = ET.fromstring(m.to_string())
         assert layer.report.n_zero == 0
         assert "choropleth-legend-zero" not in _legend(svg)
+
+
+class TestRotatedLabels:
+    """Turned legend labels sit centred under their boundary."""
+
+    @pytest.mark.parametrize("text", ["0", "12.5", "1 312.01", "123 456.789"])
+    @pytest.mark.parametrize("angle", [-33.0, -60.0, 45.0])
+    def test_centre_under_x_and_top_on_top(self, text, angle):
+        from mappyng.choropleth_legend import _add_rotated_label
+        g = ET.Element("g")
+        x0, y0, x1, _ = _add_rotated_label(
+            g, 100.0, 50.0, text, angle, "middle", 12.0, "sans", "#000")
+        assert (x0 + x1) / 2 == pytest.approx(100.0, abs=0.01)
+        assert y0 == pytest.approx(50.0)
+        el = g.find("text")
+        assert el.get("text-anchor") == "middle"
+        assert f"rotate({angle}" in el.get("transform")
+
+    def test_end_anchor_puts_the_end_under_x(self):
+        from mappyng.choropleth_legend import _add_rotated_label
+        g = ET.Element("g")
+        _add_rotated_label(g, 100.0, 50.0, "1 312.01", -33.0, "end",
+                           12.0, "sans", "#000")
+        el = g.find("text")
+        # The end of the text is on x, half a digit height above the
+        # baseline: the anchor is a little to the side.
+        assert abs(float(el.get("x")) - 100.0) < 12.0
+
+    def test_horizontal_labels_centred_on_the_junctions(self, gdf):
+        _, svg = _render(gdf, num_classes=4, legend={
+            "orientation": "horizontal", "decimals": 2})
+        rects = _legend(svg)
+        s0 = rects["choropleth-legend-swatch-0"]
+        s1 = rects["choropleth-legend-swatch-1"]
+        junction = (float(s0.get("x")) + float(s0.get("width"))
+                    + float(s1.get("x"))) / 2
+        from mappyng.choropleth_legend import _DIGIT_HEIGHT
+        texts = [t for t in svg.iter(SVG + "text")
+                 if "rotate" in (t.get("transform") or "")]
+        # The label of the junction is the 4th one (0, 0, min, then it).
+        t = texts[3]
+        fs = float(t.get("font-size"))
+        ang = np.radians(float(t.get("transform").split("(")[1].split(",")[0]))
+        h = _DIGIT_HEIGHT * fs
+        cx = float(t.get("x")) + (h / 2) * np.sin(ang)
+        assert cx == pytest.approx(junction, abs=0.01)

@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.2 (2026-12-22)
+
+### Changed
+
+- `Choropleth(zero_class=True)`: the zero class comes first in the legend, set apart from the other classes by `nodata_gap`, with 0 for both bounds (`zero_label` with centred labels).
+
+### Fixed
+
+- Rotated legend labels: the centre of each label is right under its boundary, its length (decimals, thousands) and its angle taken into account, and the labels hang at the same distance from the swatches.
+
 ## 1.3.1 (2026-12-18)
 
 ### Changed

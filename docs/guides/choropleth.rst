@@ -103,10 +103,12 @@ and the zeros are drawn in ``zero_color`` (white by default).
                     legend=Legend("Rate", zero_label="None",
                                   nodata_label="No data")))
 
-* The legend shows the zeros as one more class, from 0 to 0, placed before the
-  first class, horizontal or vertical. Its label, centred on the swatch, is the
-  legend's ``zero_label`` (default ``"0"``). The swatch is drawn only when the
-  data holds zeros.
+* The legend shows the zeros as a class of their own, from 0 to 0, placed
+  first and set apart from the other classes by ``nodata_gap``, horizontal or
+  vertical. With ``label_position="border"`` its two bounds read 0, formatted
+  like the other bounds; with ``"center"`` its label is the legend's
+  ``zero_label`` (default ``"0"``). The swatch is drawn only when the data
+  holds zeros.
 * The zero colour comes on top of the ``num_classes`` classes: a ``cmap`` list
   gives the class colours only. Custom breaks in ``method`` cover the non-zero
   values.
@@ -336,7 +338,9 @@ Choropleth-specific fields
        ``"range"`` (``[min, max]`` interval).
    * - ``label_anchor``
      - ``"middle"``
-     - SVG text-anchor for rotated labels: ``"middle"`` or ``"end"``.
+     - Rotated labels: ``"middle"``, the centre of the text right under its
+       boundary, whatever its length and angle; ``"end"``, the end of the
+       text under it.
    * - ``label_margin``
      - 4
      - Gap between swatch bottom and label baseline (SVG px).
@@ -345,7 +349,8 @@ Choropleth-specific fields
      - Label for missing-value swatch.
    * - ``zero_label``
      - ``"0"``
-     - Label of the zero class, before the first class, with ``zero_class``.
+     - Label of the zero class with ``zero_class`` and
+       ``label_position="center"``.
    * - ``nodata_gap``
      - 10
      - Gap between last class swatch and N/A swatch (SVG px).
